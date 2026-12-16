@@ -101,13 +101,6 @@ export interface TaskArchiveTokenStats {
   cache_write_tokens?: number;
 }
 
-export interface PayloadVariant {
-  technique: string;
-  group: string;
-  payload: string;
-  note?: string;
-}
-
 export interface RescanConfig {
   enabled: boolean;
   interval_min: number;

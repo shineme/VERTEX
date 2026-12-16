@@ -830,7 +830,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/code-source/{sid}", s.codeSourceDelete)
 	mux.HandleFunc("POST /api/code-audit/new/zip", s.codeAuditNewZip)
 	mux.HandleFunc("POST /api/code-audit/new/github", s.codeAuditNewGithub)
-	mux.HandleFunc("POST /api/payload/mutate", s.payloadMutate)
 	mux.HandleFunc("GET /api/tasks/{id}/rescan", s.rescanGet)                // #7
 	mux.HandleFunc("PUT /api/tasks/{id}/rescan", s.rescanPut)                // #7
 	mux.HandleFunc("POST /api/tasks/{id}/fork", s.taskFork)                  // #10

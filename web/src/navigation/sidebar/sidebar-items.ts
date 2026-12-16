@@ -19,7 +19,6 @@ import {
   Network,
   FileCode2,
   FileText,
-  FlaskConical,
   Plug,
   ScrollText,
   ShieldAlert,
@@ -97,14 +96,6 @@ export const sidebarItems: NavGroup[] = [
       { id: "tasks", title: "任务", url: "/function/tasks", icon: Target, desc: "渗透任务的创建与全程跟踪" },
       { id: "findings", title: "发现", url: "/function/findings", icon: Bug, desc: "漏洞与风险发现的统一清单" },
       { id: "assets", title: "资产", url: "/function/assets", icon: Network, desc: "目标资产测绘与关系图谱" },
-      {
-        id: "payload-lab",
-        title: "Payload 实验室",
-        url: "/function/payload-lab",
-        icon: FlaskConical,
-        badge: "new",
-        desc: "载荷生成、变异与编码调试",
-      },
       {
         id: "oob",
         title: "OOB 监测",
