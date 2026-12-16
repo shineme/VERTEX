@@ -137,7 +137,6 @@ import type {
   AttackPath,
   ExploitChain,
   ExploitChainsResult,
-  PayloadVariant,
   TaskAssetMutation,
   TaskAssetScopeMutation,
   TaskCategory,
@@ -563,10 +562,6 @@ export const api = {
   persistenceAdd: (id: string, body: { host?: string; kind?: string; location?: string; cleanup?: string }) =>
     post<{ ok: boolean; id: number }>(`/tasks/${id}/persistence`, body),
   persistenceSet: (pid: number, status: string) => patch<{ ok: boolean }>(`/persistence/${pid}`, { status }),
-  payloadMutate: (payload: string, context?: string) =>
-    post<{ variants: PayloadVariant[] }>(`/payload/mutate`, { payload, context: context ?? "" }).then((r) => ({
-      variants: arr(r.variants),
-    })),
   // #7 持续重扫
   rescanGet: (id: string) => get<RescanConfig>(`/tasks/${id}/rescan`),
   rescanSet: (id: string, enabled: boolean, intervalMin: number) =>
