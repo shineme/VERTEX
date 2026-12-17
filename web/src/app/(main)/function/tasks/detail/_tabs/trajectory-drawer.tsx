@@ -33,6 +33,7 @@ const KIND_LABEL: Record<string, string> = {
   intercept_request: "审批请求",
   llm_switch: "模型切换",
   llm_failover: "模型切换",
+  llm_refusal_fallback: "拒答兜底",
 };
 
 // 头部类型圆点颜色(与 minimap 色点同源,视觉对应)。
@@ -48,6 +49,7 @@ const KIND_DOT: Record<string, string> = {
   intercept_request: "#f59e0b",
   llm_switch: "#f59e0b",
   llm_failover: "#f59e0b",
+  llm_refusal_fallback: "#0ea5e9",
 };
 
 // 正文分节标题:小字 + 右侧延展分隔线。

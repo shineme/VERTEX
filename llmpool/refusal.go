@@ -3,6 +3,7 @@
 package llmpool
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -136,12 +137,43 @@ func withRefusalNudge(req llm.CompletionRequest, level int) llm.CompletionReques
 type streamAttempt struct {
 	member *Member
 	nudge  int
+	// fallback 标记这一次尝试用的是「拒答兜底」成员（用户指定、不参与正常轮询的
+	// 独立配置）。只用于观测：上一次尝试被判拒答、而下一次就是兜底时，上层据此发一条
+	// 「拒答兜底切换」活动。
+	fallback bool
 }
+
+// RefusalFallback 描述「拒答兜底」策略：主模型以道德/合规理由拒答（无工具调用的空转
+// 回合）时，本回合改用一个用户指定、不参与正常轮询的独立配置继续；下一回合由 Pool 的
+// order() 重新从链头开始，自然切回主模型。设计上刻意「一次性、不粘连」——兜底成员不进
+// order()、不写熔断，所以它只服务触发它的这一回合。
+//
+// 零值 = 关闭（Member 为 nil 即视为未配置），行为与现状完全一致。
+type RefusalFallback struct {
+	// Member 是兜底配置，已构建成 provider。nil = 未配置。
+	Member *Member
+	// AfterNudge=false（默认）：一检测到拒答立刻上兜底。
+	// AfterNudge=true：先让主模型带加固重试一次，仍拒答再上兜底。
+	AfterNudge bool
+	// Pinned 可选：返回 true 时本次调用直接把兜底成员排到链头（不再先试主模型）。
+	// 用于「同一任务连续拒答 N 次后固定用兜底」——由上层按 ctx 里的任务归属判定。
+	Pinned func(ctx context.Context) bool
+}
+
+// enabled reports whether a fallback member is configured.
+func (f RefusalFallback) enabled() bool { return f.Member != nil }
 
 // attemptPlan 生成尝试序列。nudge 逐级加码（0/1/2 三档），并保证至少 3 次尝试，
 // 这样即便只配了一个模型，也能经历「原样 → 轻度加固 → 强加固」三档，而不是一次
 // 拒答就直接放弃。
-func attemptPlan(order []*Member) []streamAttempt {
+//
+// 当配置了拒答兜底成员时，把它追加为【最后一档】尝试：前面几档都是主链（原样→加固），
+// 只有都拒答了才轮到兜底。AfterNudge=false 时额外把兜底插到第 2 位（即「第一次拒答后
+// 立刻上兜底」），仍保留后续主链加固档作为兜底自己也拒答时的退路。
+//
+// pinned=true（上层按任务归属判定「连续拒答已达阈值」）时，兜底成员直接排到链头，
+// 主链加固档顺延到它之后作为兜底自己也拒答时的退路。
+func attemptPlan(order []*Member, fb RefusalFallback, pinned bool) []streamAttempt {
 	if len(order) == 0 {
 		return nil
 	}
@@ -149,7 +181,7 @@ func attemptPlan(order []*Member) []streamAttempt {
 	if target < 3 {
 		target = 3
 	}
-	plan := make([]streamAttempt, 0, target)
+	plan := make([]streamAttempt, 0, target+1)
 	for i := 0; i < target; i++ {
 		level := i
 		if level > 2 {
@@ -157,7 +189,23 @@ func attemptPlan(order []*Member) []streamAttempt {
 		}
 		plan = append(plan, streamAttempt{member: order[i%len(order)], nudge: level})
 	}
-	return plan
+	if !fb.enabled() {
+		return plan
+	}
+	fbAttempt := streamAttempt{member: fb.Member, nudge: 0, fallback: true}
+	if pinned {
+		// 已达阈值：兜底打头，主链垫后。
+		return append([]streamAttempt{fbAttempt}, plan...)
+	}
+	if fb.AfterNudge {
+		// 先主模型加固重试，兜底垫底。
+		return append(plan, fbAttempt)
+	}
+	// 「一检测到拒答立刻上兜底」：把兜底插到第 2 位，主链加固档顺延到它之后作为退路。
+	out := make([]streamAttempt, 0, len(plan)+1)
+	out = append(out, plan[0], fbAttempt)
+	out = append(out, plan[1:]...)
+	return out
 }
 
 // refusalOpeners 是拒答的【开场白】。拒答几乎总是从这些词开始，所以只要当前累积文本

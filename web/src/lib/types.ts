@@ -1332,6 +1332,7 @@ export type ActivityKind =
   | "usage" // live cumulative token usage (per model turn); not rendered
   | "llm_switch" // automatic/manual task-level LLM switch
   | "llm_failover" // task-level provider switch / chain exhaustion audit event
+  | "llm_refusal_fallback" // refusal → designated fallback config for this turn
   | "intercept_request"; // user-approval request from the intercept layer
 
 // ChatAttachment 是一次上传的文件:path 相对该会话/任务工作目录(即 agent 的 CWD)。
@@ -1641,6 +1642,12 @@ export interface Settings {
   llm_pool_enabled?: boolean; // 默认 false
   // 绑定了指定配置的 agent/任务失败时是否也回落到轮询链。默认 false = 绑定即独占。
   llm_pool_bind_fallback?: boolean;
+  // 拒答兜底（与轮询相互独立）：主模型以道德/合规理由拒答时，本回合改用指定配置继续，
+  // 下一回合自动切回主模型。profile_id=0 表示未指定。
+  llm_refusal_fallback_enabled?: boolean;
+  llm_refusal_fallback_profile_id?: number;
+  llm_refusal_fallback_trigger?: "immediate" | "nudge_first";
+  llm_refusal_fallback_pin_after?: number;
   // 操作约束注入范围(默认都开):把任务的 allow/deny 约束拼进对应 agent 的系统提示。
   constraints_inject_planner?: boolean;
   constraints_inject_worker?: boolean;
@@ -1822,6 +1829,11 @@ export interface LLMPoolStatus {
   enabled: boolean;
   bind_fallback: boolean;
   chain: LLMPoolMember[];
+  // 拒答兜底（与轮询相互独立）。profile_id 为字符串，与 chain 的 profile_id 对齐，"0"=未指定。
+  refusal_fallback_enabled: boolean;
+  refusal_fallback_profile_id: string;
+  refusal_fallback_trigger: "immediate" | "nudge_first";
+  refusal_fallback_pin_after: number;
 }
 
 // ---- Agents ----

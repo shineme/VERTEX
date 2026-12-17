@@ -3375,6 +3375,10 @@ export const llmPool: LLMPoolStatus = {
       last_at: T("2026-07-26T00:10:00Z"),
     },
   ],
+  refusal_fallback_enabled: false,
+  refusal_fallback_profile_id: "0",
+  refusal_fallback_trigger: "immediate",
+  refusal_fallback_pin_after: 0,
 };
 
 // ── Intercept ────────────────────────────────────────────────────────────────
