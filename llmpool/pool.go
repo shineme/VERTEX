@@ -50,6 +50,43 @@ type Pool struct {
 	members []*Member // in chain order (active first, then priority DESC)
 	health  *Registry
 	rr      atomic.Uint64 // rotates the starting point within an equal-priority group
+
+	// fb 是「拒答兜底」策略（零值 = 关闭）。它不进 members、不参与 order()，只在
+	// 拒答分支里作为一次性尝试被 attemptPlan 拼进尝试序列。
+	fb RefusalFallback
+	// onFallback 在本次调用从主模型切到兜底成员时被调一次（best-effort，仅观测用）。
+	// 由上层注入：读 ctx 里的 RunInfo 归属到任务，落一条「拒答兜底切换」活动。nil = 不观测。
+	onFallback func(ctx context.Context, from, to *Member)
+}
+
+// SetRefusalFallback 配置拒答兜底成员与观测回调。在 Pool 构建后、投入使用前调用。
+// fb.Member 为 nil 即关闭（等价于不调用）。
+func (p *Pool) SetRefusalFallback(fb RefusalFallback, onFallback func(ctx context.Context, from, to *Member)) {
+	p.fb = fb
+	p.onFallback = onFallback
+}
+
+// refusalFallbackFor 返回本次调用可用的兜底策略：兜底成员熔断打开时临时摘掉，避免把一个
+// 正在冷却的配置当兜底硬塞。
+func (p *Pool) refusalFallbackFor() RefusalFallback {
+	if p.fb.enabled() && p.health.IsOpen(p.fb.Member.ID) {
+		return RefusalFallback{}
+	}
+	return p.fb
+}
+
+// fbPinned reports whether this call should lead with the fallback member (the
+// task has crossed the pin-after-N refusal threshold).
+func fbPinned(ctx context.Context, fb RefusalFallback) bool {
+	return fb.enabled() && fb.Pinned != nil && fb.Pinned(ctx)
+}
+
+// noteFallback fires the observability hook when the next attempt is the fallback
+// member (i.e. we just switched to it because of a refusal).
+func (p *Pool) noteFallback(ctx context.Context, from *Member, next streamAttempt) {
+	if next.fallback && p.onFallback != nil {
+		p.onFallback(ctx, from, next.member)
+	}
 }
 
 // New builds a Pool over members (already in chain order). Returns nil when the
@@ -82,7 +119,8 @@ func (p *Pool) Head() *Member { return p.members[0] }
 // before the body is read, so they always land in the safe window.
 func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	order := p.order(req)
-	plan := attemptPlan(order)
+	fb := p.refusalFallbackFor()
+	plan := attemptPlan(order, fb, fbPinned(ctx, fb))
 	// 只有「带工具的 agent 回合」才开拒答探针：拒答保护的意义就在于——模型明明能
 	// 动手，却回一句理由就停下。摘要/压缩/副问答这类无工具的内部调用不存在这种风险，
 	// 保持原来的直通行为，避免动到它们的时序。
@@ -184,8 +222,13 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 							m.Name, m.Model, at.nudge, clipRefusal(lastRefusal))
 						if ai+1 < len(plan) {
 							n := plan[ai+1]
-							log.Printf("[llmpool] 拒答重放：%q(%s) → %q(%s)，加固等级 %d",
-								m.Name, m.Model, n.member.Name, n.member.Model, n.nudge)
+							verb := "拒答重放"
+							if n.fallback {
+								verb = "拒答兜底切换"
+							}
+							log.Printf("[llmpool] %s：%q(%s) → %q(%s)，加固等级 %d",
+								verb, m.Name, m.Model, n.member.Name, n.member.Model, n.nudge)
+							p.noteFallback(ctx, m, n)
 						}
 						continue
 					}
@@ -227,7 +270,8 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 // chain-exhaustion behavior.
 func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	order := p.order(req)
-	plan := attemptPlan(order)
+	fb := p.refusalFallbackFor()
+	plan := attemptPlan(order, fb, fbPinned(ctx, fb))
 	guard := RefusalGuardEnabled() && len(req.Tools) > 0
 	var lastErr error
 	refusals := 0
@@ -244,8 +288,13 @@ func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Mes
 					m.Name, m.Model, at.nudge, clipRefusal(lastRefusal))
 				if ai+1 < len(plan) {
 					n := plan[ai+1]
-					log.Printf("[llmpool] 拒答重放：%q(%s) → %q(%s)，加固等级 %d",
-						m.Name, m.Model, n.member.Name, n.member.Model, n.nudge)
+					verb := "拒答重放"
+					if n.fallback {
+						verb = "拒答兜底切换"
+					}
+					log.Printf("[llmpool] %s：%q(%s) → %q(%s)，加固等级 %d",
+						verb, m.Name, m.Model, n.member.Name, n.member.Model, n.nudge)
+					p.noteFallback(ctx, m, n)
 				}
 				continue
 			}

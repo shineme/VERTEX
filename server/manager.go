@@ -303,6 +303,13 @@ const (
 	// 绑定了某个配置就只用它、失败即失败;开启后绑定的配置失败也会回落到轮询链。
 	settingLLMPoolOn           = "llm_pool_enabled"
 	settingLLMPoolBindFallback = "llm_pool_bind_fallback"
+	// 拒答兜底：主模型以道德/合规理由拒答（无工具调用的空转回合）时，本回合改用一个
+	// 用户指定、不参与正常轮询的独立配置继续；下一回合自动切回主模型。默认关闭，
+	// 与轮询(故障转移)相互独立——开启它即便没开轮询也会构建 Pool（跑拒答探针 + 兜底）。
+	settingLLMRefusalFBOn       = "llm_refusal_fallback_enabled"
+	settingLLMRefusalFBProfile  = "llm_refusal_fallback_profile_id"
+	settingLLMRefusalFBTrigger  = "llm_refusal_fallback_trigger"   // "immediate"(默认) | "nudge_first"
+	settingLLMRefusalFBPinAfter = "llm_refusal_fallback_pin_after" // 连续拒答 N 次后本任务固定用兜底；0=关闭
 	// 任务并发上限:开关 + 上限数。默认关闭;开启后默认上限 5(见 defaultConcurrencyLimit)。
 	settingConcurrencyOn    = "task_concurrency_enabled"
 	settingConcurrencyLimit = "task_concurrency_limit"
@@ -593,6 +600,80 @@ func (m *Manager) LLMPoolBindFallback() bool {
 // rebuild agents (applyLLM) afterwards.
 func (m *Manager) SetLLMPoolBindFallback(on bool) error {
 	return m.pg.SetBool(settingLLMPoolBindFallback, on)
+}
+
+// RefusalFallbackEnabled reports whether the 拒答兜底 feature is on (默认关；
+// settings.llm_refusal_fallback_enabled). Read when the provider chain is built
+// (poolChain), so a change requires a rebuild — putSettings does that.
+func (m *Manager) RefusalFallbackEnabled() bool {
+	if m.pg == nil {
+		return false
+	}
+	return m.pg.GetBool(settingLLMRefusalFBOn, false)
+}
+
+// SetRefusalFallbackEnabled persists the 拒答兜底 toggle.
+func (m *Manager) SetRefusalFallbackEnabled(on bool) error {
+	return m.pg.SetBool(settingLLMRefusalFBOn, on)
+}
+
+// RefusalFallbackProfileID is the profile used as the refusal fallback; 0 = none.
+func (m *Manager) RefusalFallbackProfileID() int64 {
+	if m.pg == nil {
+		return 0
+	}
+	v, ok, _ := m.pg.GetSetting(settingLLMRefusalFBProfile)
+	if !ok {
+		return 0
+	}
+	id, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	return id
+}
+
+// SetRefusalFallbackProfileID persists the fallback profile id (0 clears it).
+func (m *Manager) SetRefusalFallbackProfileID(id int64) error {
+	return m.pg.SetSetting(settingLLMRefusalFBProfile, strconv.FormatInt(id, 10))
+}
+
+// RefusalFallbackTrigger is "immediate" (default) or "nudge_first".
+func (m *Manager) RefusalFallbackTrigger() string {
+	if m.pg == nil {
+		return "immediate"
+	}
+	v, ok, _ := m.pg.GetSetting(settingLLMRefusalFBTrigger)
+	if !ok || strings.TrimSpace(v) != "nudge_first" {
+		return "immediate"
+	}
+	return "nudge_first"
+}
+
+// SetRefusalFallbackTrigger persists the trigger timing ("immediate" | "nudge_first").
+func (m *Manager) SetRefusalFallbackTrigger(v string) error {
+	if strings.TrimSpace(v) != "nudge_first" {
+		v = "immediate"
+	}
+	return m.pg.SetSetting(settingLLMRefusalFBTrigger, v)
+}
+
+// RefusalFallbackPinAfter is N: after N refusals in one task, pin that task to the
+// fallback for the rest of the run. 0 = off.
+func (m *Manager) RefusalFallbackPinAfter() int {
+	if m.pg == nil {
+		return 0
+	}
+	n := m.pg.GetInt(settingLLMRefusalFBPinAfter, 0)
+	if n < 0 {
+		n = 0
+	}
+	return n
+}
+
+// SetRefusalFallbackPinAfter persists the pin threshold (clamped at >= 0).
+func (m *Manager) SetRefusalFallbackPinAfter(n int) error {
+	if n < 0 {
+		n = 0
+	}
+	return m.pg.SetSetting(settingLLMRefusalFBPinAfter, strconv.Itoa(n))
 }
 
 // WebSearch returns the current web-search config: whether it is enabled, the

@@ -144,7 +144,7 @@ function emptyState(): SessionState {
 // sessionKeyOf routes an activity to its stable session key. worker="planner" covers
 // BOTH the Goal Agent's round-0 decomposition and the Planner (single Plan session).
 function sessionKeyOf(a: Activity): string {
-  if (a.worker === "system" || a.kind === "llm_switch" || a.kind === "llm_failover") return "system";
+  if (a.worker === "system" || a.kind === "llm_switch" || a.kind === "llm_failover" || a.kind === "llm_refusal_fallback") return "system";
   if (a.worker === "mainagent") return `main:${a.main_seg ?? 0}`; // one key per conversation segment
   if (a.worker === "planner") return "plan";
   if (a.intent_id) return `intent:${a.intent_id}`;
@@ -684,7 +684,11 @@ export function SessionsTab({ taskId }: { taskId: string }) {
             systemItems = mergeBySeq(
               systemItems,
               page.items.filter(
-                (item) => item.worker === "system" || item.kind === "llm_switch" || item.kind === "llm_failover",
+                (item) =>
+                  item.worker === "system" ||
+                  item.kind === "llm_switch" ||
+                  item.kind === "llm_failover" ||
+                  item.kind === "llm_refusal_fallback",
               ),
             );
             if (page.items.length < SYSTEM_SCAN_PAGE || page.cursor <= since) break;
@@ -981,6 +985,10 @@ export function SessionsTab({ taskId }: { taskId: string }) {
             a = JSON.parse(e.data) as Activity;
           } catch {
             return; // ignore malformed frame
+          }
+          if (a.kind === "llm_refusal_fallback" && !llmToastSeqRef.current.has(a.seq)) {
+            llmToastSeqRef.current.add(a.seq);
+            toast.info(a.summary, { id: `task-${taskId}-llm-${a.seq}` });
           }
           if ((a.kind === "llm_switch" || a.kind === "llm_failover") && !llmToastSeqRef.current.has(a.seq)) {
             llmToastSeqRef.current.add(a.seq);

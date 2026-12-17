@@ -84,6 +84,11 @@ type Server struct {
 	llmOn     bool
 	llmProf   string // active LLM profile name (for llmrec tagging)
 
+	// refusalFBCounts tracks, per task registry id, how many times the primary model
+	// refused this run and fell over to the 拒答兜底 config. Read by the pin-after-N
+	// rule. In-memory, best-effort; entries are small ints and bounded by live tasks.
+	refusalFBCounts sync.Map // map[int64]int
+
 	// chatBusy guards the per-task main-agent run: the chat handler launches the
 	// agent on the server's background ctx (not the request ctx) and returns
 	// immediately, so a page reload / proxy timeout can't abort a live run. This
@@ -3691,6 +3696,12 @@ func (s *Server) settingsPayload() map[string]any {
 		// 自动切到下一个配置。bind_fallback 仅在轮询开启时有意义(默认关)。
 		"llm_pool_enabled":       s.m.LLMPoolEnabled(),
 		"llm_pool_bind_fallback": s.m.LLMPoolBindFallback(),
+		// 拒答兜底：主模型道德/合规拒答时，本回合改用指定配置继续，下一回合自动切回。
+		// 与轮询相互独立。profile_id=0 表示未指定。
+		"llm_refusal_fallback_enabled":    s.m.RefusalFallbackEnabled(),
+		"llm_refusal_fallback_profile_id": s.m.RefusalFallbackProfileID(),
+		"llm_refusal_fallback_trigger":    s.m.RefusalFallbackTrigger(),
+		"llm_refusal_fallback_pin_after":  s.m.RefusalFallbackPinAfter(),
 		// 操作约束注入范围(默认都开):把本任务的 allow/deny 约束拼进对应 agent 的系统提示。
 		"constraints_inject_planner": s.constraintInjectPlanner(),
 		"constraints_inject_worker":  s.constraintInjectWorker(),
@@ -3783,6 +3794,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// 重建 provider 链才生效，走下面的 changed → applyLLM 路径。
 		LLMPoolEnabled      *bool `json:"llm_pool_enabled"`
 		LLMPoolBindFallback *bool `json:"llm_pool_bind_fallback"`
+		// 拒答兜底。四项都需要重建 provider 链才生效，走 changed → applyLLM 路径。
+		// profile_id: null=不改，0=清空。trigger: "immediate"|"nudge_first"。
+		RefusalFBEnabled   *bool   `json:"llm_refusal_fallback_enabled"`
+		RefusalFBProfileID *int64  `json:"llm_refusal_fallback_profile_id"`
+		RefusalFBTrigger   *string `json:"llm_refusal_fallback_trigger"`
+		RefusalFBPinAfter  *int    `json:"llm_refusal_fallback_pin_after"`
 		// 操作约束注入范围开关(默认都开);即时生效(planner/worker 每轮读),无需重建 agent。
 		ConstraintsInjectPlanner *bool `json:"constraints_inject_planner"`
 		ConstraintsInjectWorker  *bool `json:"constraints_inject_worker"`
@@ -3966,7 +3983,37 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		changed = true
 	}
-	if req.LLMPoolEnabled != nil || req.LLMPoolBindFallback != nil {
+	if req.RefusalFBEnabled != nil {
+		if err := s.m.SetRefusalFallbackEnabled(*req.RefusalFBEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		changed = true
+	}
+	if req.RefusalFBProfileID != nil {
+		if err := s.m.SetRefusalFallbackProfileID(*req.RefusalFBProfileID); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		changed = true
+	}
+	if req.RefusalFBTrigger != nil {
+		if err := s.m.SetRefusalFallbackTrigger(*req.RefusalFBTrigger); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		changed = true
+	}
+	if req.RefusalFBPinAfter != nil {
+		if err := s.m.SetRefusalFallbackPinAfter(*req.RefusalFBPinAfter); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		changed = true
+	}
+	if req.LLMPoolEnabled != nil || req.LLMPoolBindFallback != nil ||
+		req.RefusalFBEnabled != nil || req.RefusalFBProfileID != nil ||
+		req.RefusalFBTrigger != nil || req.RefusalFBPinAfter != nil {
 		// Pinned tasks' planner/worker and per-profile chat agents hold providers
 		// built under the OLD switch state — drop them so they pick up the new one.
 		s.invalidateProfileAgents()

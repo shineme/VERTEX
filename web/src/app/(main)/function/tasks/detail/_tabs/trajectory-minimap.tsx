@@ -29,6 +29,7 @@ const KIND_COLOR: Record<string, string> = {
   intercept_request: "#f59e0b",
   llm_switch: "#f59e0b",
   llm_failover: "#f59e0b",
+  llm_refusal_fallback: "#0ea5e9",
 };
 
 const KIND_TIP: Record<string, string> = {
@@ -43,6 +44,7 @@ const KIND_TIP: Record<string, string> = {
   intercept_request: "审批",
   llm_switch: "模型切换",
   llm_failover: "模型切换",
+  llm_refusal_fallback: "拒答兜底",
 };
 
 // 点宽:结果/用户/意图更醒目,文本收敛,工具与思考常规;轮次为全宽刻度线(特判)。

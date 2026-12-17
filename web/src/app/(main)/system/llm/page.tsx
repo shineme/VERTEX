@@ -124,7 +124,14 @@ function PoolSheet({
     return () => clearInterval(t);
   }, [open, pool, onReload]);
 
-  async function toggle(patch: { llm_pool_enabled?: boolean; llm_pool_bind_fallback?: boolean }) {
+  async function toggle(patch: {
+    llm_pool_enabled?: boolean;
+    llm_pool_bind_fallback?: boolean;
+    llm_refusal_fallback_enabled?: boolean;
+    llm_refusal_fallback_profile_id?: number;
+    llm_refusal_fallback_trigger?: "immediate" | "nudge_first";
+    llm_refusal_fallback_pin_after?: number;
+  }) {
     if (busy) return;
     setBusy(true);
     try {
@@ -132,6 +139,14 @@ function PoolSheet({
       await onReload();
       if (patch.llm_pool_enabled !== undefined) {
         toast.success(patch.llm_pool_enabled ? "已开启 LLM 轮询" : "已关闭 LLM 轮询");
+      } else if (patch.llm_refusal_fallback_enabled !== undefined) {
+        toast.success(patch.llm_refusal_fallback_enabled ? "已开启拒答兜底" : "已关闭拒答兜底");
+      } else if (
+        patch.llm_refusal_fallback_profile_id !== undefined ||
+        patch.llm_refusal_fallback_trigger !== undefined ||
+        patch.llm_refusal_fallback_pin_after !== undefined
+      ) {
+        toast.success("已更新拒答兜底设置");
       } else {
         toast.success("已更新兜底设置");
       }
@@ -157,6 +172,22 @@ function PoolSheet({
   // 参与轮询的成员（排除被标记「不参与轮询」的），顺序即后端实际的尝试顺序。
   const inChain = chain.filter((m) => m.active || !m.excluded);
   const tripped = chain.filter((m) => m.state === "tripped");
+
+  // 拒答兜底（与轮询相互独立）。
+  const fbEnabled = pool?.refusal_fallback_enabled ?? false;
+  const fbProfileId = pool?.refusal_fallback_profile_id ?? "0";
+  const fbTrigger = pool?.refusal_fallback_trigger ?? "immediate";
+  const fbPinAfter = pool?.refusal_fallback_pin_after ?? 0;
+  // 钉死阈值用受控输入，随后端值同步；失焦/回车再提交，避免每敲一位都打一次请求。
+  const [pinInput, setPinInput] = React.useState(String(fbPinAfter));
+  React.useEffect(() => {
+    setPinInput(String(fbPinAfter));
+  }, [fbPinAfter]);
+  function commitPin() {
+    const n = Math.max(0, Math.floor(Number(pinInput) || 0));
+    if (n !== fbPinAfter) void toggle({ llm_refusal_fallback_pin_after: n });
+    else setPinInput(String(fbPinAfter));
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -242,6 +273,11 @@ function PoolSheet({
                           </Badge>
                         )}
                         {excluded && <Badge variant="outline">不参与轮询</Badge>}
+                        {fbEnabled && m.profile_id === fbProfileId && (
+                          <Badge variant="outline" className="border-sky-400/50 text-sky-500">
+                            拒答兜底
+                          </Badge>
+                        )}
                         <div className="ml-auto flex items-center gap-2">
                           {m.state === "tripped" && m.cooldown_secs > 0 && (
                             <span className="text-muted-foreground text-xs">冷却 {cooldownText(m.cooldown_secs)}</span>
@@ -288,6 +324,91 @@ function PoolSheet({
                 与任务默认不参与轮询。
               </div>
             </>
+          )}
+
+          <Separator />
+
+          {/* 拒答兜底：与轮询相互独立，单独开关。 */}
+          <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+            <div className="grid gap-0.5">
+              <Label className="text-sm">拒答兜底</Label>
+              <p className="text-muted-foreground text-xs">
+                主模型以道德 / 合规理由拒答（无工具调用的空转回合）时，本回合改用指定配置继续；下一回合自动切回主模型。
+                与轮询相互独立，可单独开启。
+              </p>
+            </div>
+            <Switch
+              checked={fbEnabled}
+              disabled={busy}
+              onCheckedChange={(v) => void toggle({ llm_refusal_fallback_enabled: v })}
+              aria-label="拒答兜底开关"
+            />
+          </div>
+
+          {fbEnabled && (
+            <div className="grid gap-3 rounded-lg border p-3">
+              <div className="grid gap-1.5">
+                <Label className="text-sm">兜底配置</Label>
+                <Select
+                  value={fbProfileId === "0" ? "" : fbProfileId}
+                  onValueChange={(v) => void toggle({ llm_refusal_fallback_profile_id: Number(v) })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="选择一个配置作为拒答兜底" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {chain.map((m) => (
+                      <SelectItem key={m.profile_id} value={m.profile_id}>
+                        {m.name} · {m.model}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-muted-foreground text-xs">
+                  建议指定一个不参与正常轮询的独立配置。它只在拒答时被调用，不承载普通负载。
+                </p>
+              </div>
+
+              <div className="grid gap-1.5">
+                <Label className="text-sm">触发时机</Label>
+                <Select
+                  value={fbTrigger}
+                  onValueChange={(v) =>
+                    void toggle({ llm_refusal_fallback_trigger: v as "immediate" | "nudge_first" })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="immediate">一检测到拒答立即切兜底</SelectItem>
+                    <SelectItem value="nudge_first">先在主模型加固重试一次，仍拒答再切</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="grid gap-1.5">
+                <Label className="text-sm">连续拒答钉死</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={pinInput}
+                  disabled={busy}
+                  onChange={(e) => setPinInput(e.target.value)}
+                  onBlur={commitPin}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") commitPin();
+                  }}
+                />
+                <p className="text-muted-foreground text-xs">
+                  同一任务连续拒答达到此次数后，本任务后续回合直接用兜底配置，不再先试主模型。0 = 关闭。
+                </p>
+              </div>
+
+              {fbProfileId === "0" && (
+                <p className="text-amber-500 text-xs">尚未选择兜底配置，拒答兜底暂不会生效。</p>
+              )}
+            </div>
           )}
         </div>
       </SheetContent>
