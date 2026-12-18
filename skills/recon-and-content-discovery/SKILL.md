@@ -21,6 +21,19 @@ curl -sI http://TARGET/                    # 头信息、Server、Cookie 名
 curl -s http://TARGET/robots.txt http://TARGET/sitemap.xml http://TARGET/.well-known/security.txt
 ```
 
+## 1.5 指纹→查最新漏洞（必做，别只靠内置库）
+
+whatweb / 响应头拿到 **组件 + 版本** 后，立刻用 `web_search` 工具查该组件版本的**最新**公开漏洞与利用：
+
+```
+web_search("<组件> <版本> RCE 2026 exploit poc")
+web_search("<组件> CVE 2026 unauthenticated")
+```
+
+- 重点看近 30–90 天、CISA KEV、厂商公告、exploit-db / GitHub PoC。
+- 内置 CVE 指纹库（cve_match）只覆盖经典老洞、**不含新爆的**，必须用 web_search 补当月情报（例：NemesIIS / IIS2Bleed 这类）。
+- 命中后把它当成一个待验证意图 insert_assets / 记入计划，按 PoC 复现，别停在「识别到版本」。
+
 ## 2. 子域与资产扩张
 
 ```bash
