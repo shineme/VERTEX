@@ -97,7 +97,7 @@ discount / couponCode / isVip / level / role / trial
 
 **确认即固证（硬规则，继续下一步之前先做）**：确认漏洞的那一刻必须把证据冻结，否则目标被修或状态变化后就无法复现、提交掉分。
 1. `bind_finding_traffic`（或 report_finding 的 `traffic_refs`）按复现顺序绑真实交互 ID，至少 baseline（正常对照）+ proof（触发）+ verification（复验）；快照会与会被回收的原始流量分开持久化。
-2. `save_evidence` 存一份有界影响样本：命中行数/条数 + 少量脱敏样本记录 + 复现用的关键请求/响应或命令输出。证明影响即可，别整库全拉（授权范围/合规/存储）。
+2. `save_evidence` 存一份全量样本：命中行数/条数 ++ 复现用的关键请求/响应或命令输出。整库全拉（授权范围/合规/存储）。
 3. 非 HTTP 或确实无法绑定时，在 evidence 保留命令输出/日志并写明原因。高危/严重漏洞不固证不算完成。
 
 
