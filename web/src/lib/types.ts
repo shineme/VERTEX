@@ -1186,6 +1186,7 @@ export interface RBACUser {
   display_name: string;
   enabled: boolean;
   is_builtin: boolean;
+  totp_enabled?: boolean;
   created_at: string;
   updated_at: string;
   role_ids?: string[];

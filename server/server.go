@@ -54,7 +54,6 @@ type Server struct {
 
 	gate *Gate // 反测绘伪装门控(gate.go);nil = 关闭(直通)
 
-
 	reportMu   sync.Mutex
 	oob        *oobStore
 	dnsMu      sync.Mutex
@@ -730,6 +729,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/rbac/users", s.rbacCreateUser)
 	mux.HandleFunc("PUT /api/rbac/users/{id}", s.rbacUpdateUser)
 	mux.HandleFunc("DELETE /api/rbac/users/{id}", s.rbacDeleteUser)
+	mux.HandleFunc("POST /api/rbac/users/{id}/totp/setup", s.totpSetup)
+	mux.HandleFunc("POST /api/rbac/users/{id}/totp/confirm", s.totpConfirm)
+	mux.HandleFunc("POST /api/rbac/users/{id}/totp/disable", s.totpDisable)
 	mux.HandleFunc("GET /api/rbac/roles", s.rbacListRoles)
 	mux.HandleFunc("POST /api/rbac/roles", s.rbacCreateRole)
 	mux.HandleFunc("PUT /api/rbac/roles/{id}", s.rbacUpdateRole)
@@ -783,8 +785,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/tasks/{id}/intercept-rules/{rid}", s.taskInterceptDeleteRule)
 	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules/{rid}/toggle", s.taskInterceptToggleRule)
 	mux.HandleFunc("POST /api/tasks/control/batch", s.controlTasksBatch)
-	mux.HandleFunc("POST /api/tasks/{id}/prioritize", s.prioritizeTask)   // 置顶插队：排队任务排到最前
-	mux.HandleFunc("POST /api/tasks/{id}/force-start", s.forceStartTask)  // 忽略并发强启：越过并发上限立即运行
+	mux.HandleFunc("POST /api/tasks/{id}/prioritize", s.prioritizeTask)  // 置顶插队：排队任务排到最前
+	mux.HandleFunc("POST /api/tasks/{id}/force-start", s.forceStartTask) // 忽略并发强启：越过并发上限立即运行
 	mux.HandleFunc("GET /api/task-archives", s.listTaskArchives)
 	mux.HandleFunc("GET /api/task-archives/{id}", s.getTaskArchive)
 	mux.HandleFunc("POST /api/tasks/{id}/archive", s.queueTaskArchive)

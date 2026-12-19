@@ -5,12 +5,14 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from
 import {
   ArrowRight,
   History,
+  KeyRound,
   LayoutGrid,
   List,
   Pencil,
   Plus,
   Search,
   ShieldCheck,
+  Smartphone,
   Trash2,
   UsersRound,
 } from "lucide-react";
@@ -316,6 +318,7 @@ function MembersTab({
   const { t, i18n } = useTranslation();
   const [editing, setEditing] = useState<RBACUser | null>(null);
   const [creating, setCreating] = useState(false);
+  const [totpUser, setTotpUser] = useState<RBACUser | null>(null);
   const [cards, setCards] = useState(false);
   const [query, setQuery] = useState("");
   const display = directoryText[i18n.language as keyof typeof directoryText] ?? directoryText["zh-CN"];
@@ -431,6 +434,15 @@ function MembersTab({
                 >
                   <Pencil size={16} aria-hidden="true" />
                 </button>
+                <button
+                  type="button"
+                  title="Google Authenticator"
+                  aria-label={`Google Authenticator ${u.username}`}
+                  data-on={u.totp_enabled || undefined}
+                  onClick={() => setTotpUser(u)}
+                >
+                  <Smartphone size={16} aria-hidden="true" />
+                </button>
                 {u.username !== "admin" && (
                   <button
                     type="button"
@@ -463,8 +475,187 @@ function MembersTab({
           }}
         />
       )}
+
+      {totpUser && (
+        <AuthenticatorDialog
+          user={totpUser}
+          onClose={() => setTotpUser(null)}
+          onChanged={async () => {
+            await reload();
+          }}
+        />
+      )}
     </div>
   );
+}
+
+/* ===================== Google Authenticator 管理 ===================== */
+
+function AuthenticatorDialog({
+  user,
+  onClose,
+  onChanged,
+}: {
+  user: RBACUser;
+  onClose: () => void;
+  onChanged: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [enabled, setEnabled] = useState(!!user.totp_enabled);
+  const [secret, setSecret] = useState("");
+  const [otpauth, setOtpauth] = useState("");
+  const [code, setCode] = useState("");
+  const [recovery, setRecovery] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  async function startSetup() {
+    setBusy(true);
+    try {
+      const r = await api.rbacTotpSetup(user.id);
+      setSecret(r.secret);
+      setOtpauth(r.otpauth_uri);
+      setRecovery([]);
+    } catch (e) {
+      toast.error((e as Error)?.message ?? t("rbac.toast.saveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirm() {
+    setBusy(true);
+    try {
+      const r = await api.rbacTotpConfirm(user.id, code.trim());
+      setRecovery(r.recovery_codes ?? []);
+      setEnabled(true);
+      setSecret("");
+      setOtpauth("");
+      setCode("");
+      toast.success("Google Authenticator 已启用");
+      await onChanged();
+    } catch (e) {
+      toast.error((e as Error)?.message ?? "验证码错误");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disable() {
+    if (!confirm2("确定关闭该账号的 Google Authenticator？恢复码也会一并作废。")) return;
+    setBusy(true);
+    try {
+      await api.rbacTotpDisable(user.id);
+      setEnabled(false);
+      setSecret("");
+      setOtpauth("");
+      setRecovery([]);
+      toast.success("已关闭");
+      await onChanged();
+    } catch (e) {
+      toast.error((e as Error)?.message ?? t("rbac.toast.saveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const setupActive = !!secret;
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="vx-membership__dialog sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Google Authenticator · @{user.username}</DialogTitle>
+        </DialogHeader>
+
+        <div className="space-y-4 py-2">
+          {/* 已启用且未在重新设置：仅显示状态 + 关闭/重置 */}
+          {enabled && !setupActive && recovery.length === 0 && (
+            <div className="space-y-3">
+              <p className="flex items-center gap-2 text-sm">
+                <ShieldCheck size={16} aria-hidden="true" /> 该账号已启用动态验证码登录。
+              </p>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={startSetup} disabled={busy}>
+                  <KeyRound size={15} aria-hidden="true" /> 重新绑定
+                </Button>
+                <Button variant="destructive" onClick={disable} disabled={busy}>
+                  关闭
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* 未启用且未开始：引导启用 */}
+          {!enabled && !setupActive && recovery.length === 0 && (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                启用后，该账号登录时可用密码或 Google Authenticator 的 6 位动态码二选一。
+              </p>
+              <Button onClick={startSetup} disabled={busy}>
+                <Smartphone size={15} aria-hidden="true" /> 启用 Google Authenticator
+              </Button>
+            </div>
+          )}
+
+          {/* 设置中：展示密钥 + otpauth，确认 6 位码 */}
+          {setupActive && (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                在 Google Authenticator 里「手动添加」，账户填 {user.username}，密钥填下方字符串（或扫描 otpauth 链接的二维码）。
+              </p>
+              <div className="space-y-1.5">
+                <Label>密钥（Base32）</Label>
+                <Input readOnly value={secret} onFocus={(e) => e.currentTarget.select()} className="font-mono" />
+              </div>
+              <div className="space-y-1.5">
+                <Label>otpauth 链接</Label>
+                <Input readOnly value={otpauth} onFocus={(e) => e.currentTarget.select()} className="font-mono text-xs" />
+              </div>
+              <div className="space-y-1.5">
+                <Label>输入当前 6 位动态码确认</Label>
+                <Input
+                  inputMode="numeric"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="6 位动态码"
+                  autoComplete="one-time-code"
+                />
+              </div>
+              <Button onClick={confirm} disabled={busy || code.trim().length === 0}>
+                确认并启用
+              </Button>
+            </div>
+          )}
+
+          {/* 启用成功：一次性展示恢复码 */}
+          {recovery.length > 0 && (
+            <div className="space-y-3">
+              <p className="flex items-center gap-2 text-sm">
+                <ShieldCheck size={16} aria-hidden="true" /> 启用成功。请妥善保存以下一次性应急恢复码，仅显示这一次：
+              </p>
+              <div className="grid grid-cols-2 gap-2 rounded-md border p-3 font-mono text-sm">
+                {recovery.map((c) => (
+                  <span key={c}>{c}</span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {t("common.close") || "关闭"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// confirm2 封装浏览器 confirm，避免与组件内同名 confirm 函数冲突。
+function confirm2(msg: string): boolean {
+  if (typeof window === "undefined") return false;
+  return window.confirm(msg);
 }
 
 function UserDialog({

@@ -72,7 +72,8 @@ type RBACUser struct {
 	PasswordHash string    `json:"-"`
 	Enabled      bool      `json:"enabled"`
 	IsBuiltin    bool      `json:"is_builtin"`
-	TokenVersion int       `json:"-"` // 改密/停用自增；签 JWT 时写入，校验时比对，不匹配即失效
+	TokenVersion int       `json:"-"`            // 改密/停用自增；签 JWT 时写入，校验时比对，不匹配即失效
+	TOTPEnabled  bool      `json:"totp_enabled"` // 是否已启用 Google Authenticator（密钥本身绝不序列化）
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
@@ -227,13 +228,13 @@ func (d *DB) BootstrapRBAC(adminHash string) error {
 
 func scanRBACUser(row interface{ Scan(...any) error }) (*RBACUser, error) {
 	var u RBACUser
-	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Enabled, &u.IsBuiltin, &u.TokenVersion, &u.CreatedAt, &u.UpdatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Enabled, &u.IsBuiltin, &u.TokenVersion, &u.TOTPEnabled, &u.CreatedAt, &u.UpdatedAt); err != nil {
 		return nil, err
 	}
 	return &u, nil
 }
 
-const rbacUserCols = `id,username,display_name,password_hash,enabled,is_builtin,token_version,created_at,updated_at`
+const rbacUserCols = `id,username,display_name,password_hash,enabled,is_builtin,token_version,totp_enabled,created_at,updated_at`
 
 func (d *DB) GetRBACUserByUsername(username string) (*RBACUser, error) {
 	username = strings.TrimSpace(strings.ToLower(username))

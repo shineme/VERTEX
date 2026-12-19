@@ -62,6 +62,10 @@ func permissionForRequest(method, fullPath string) string {
 	switch {
 	case p == "/rbac/me":
 		return "auth:self"
+	// 自助管理自己的 Google Authenticator：权限位只放行到"能发起请求"，真正的
+	// 管理员/本人判定在 handler 内的 canManageTOTP 再做一次（对他人账号即 403）。
+	case strings.HasPrefix(p, "/rbac/users/") && strings.Contains(p, "/totp"):
+		return "auth:self"
 	case strings.HasPrefix(p, "/rbac"):
 		if method == http.MethodGet {
 			return "rbac:read"

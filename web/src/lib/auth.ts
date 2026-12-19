@@ -1,5 +1,4 @@
 const TOKEN_KEY = "wsartex_token";
-const COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 天（秒）
 
 export interface CurrentUser {
   id: string;
@@ -17,10 +16,12 @@ export const auth = {
     return localStorage.getItem(TOKEN_KEY) ?? (process.env.NEXT_PUBLIC_MOCK === "1" ? "mock-demo" : null);
   },
 
-  setToken(token: string): void {
+  setToken(token: string, rememberDays = 7): void {
     localStorage.setItem(TOKEN_KEY, token);
-    // 同步写 cookie，供 Next.js middleware 服务端读取
-    document.cookie = `${TOKEN_KEY}=${encodeURIComponent(token)}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax`;
+    // 同步写 cookie，供 Next.js middleware 服务端读取。
+    // rememberDays 对应登录页的「保持登录 1/7/30 天」，与后端 token 有效期保持一致。
+    const maxAge = Math.max(1, rememberDays) * 24 * 60 * 60;
+    document.cookie = `${TOKEN_KEY}=${encodeURIComponent(token)}; path=/; max-age=${maxAge}; SameSite=Lax`;
   },
 
   clearToken(): void {
