@@ -29,6 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
+import { QrCode } from "@/lib/qrcode";
 import type { RBACRole, RBACUser } from "@/lib/types";
 
 type TFn = ReturnType<typeof useTranslation>["t"];
@@ -601,8 +602,13 @@ function AuthenticatorDialog({
           {setupActive && (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                在 Google Authenticator 里「手动添加」，账户填 {user.username}，密钥填下方字符串（或扫描 otpauth 链接的二维码）。
+                用 Google Authenticator 扫描下方二维码；或「手动添加」，账户填 {user.username}，密钥填下方字符串。
               </p>
+              <div className="flex justify-center">
+                <div className="rounded-md bg-white p-3">
+                  <QrCodeSvg value={otpauth} size={176} />
+                </div>
+              </div>
               <div className="space-y-1.5">
                 <Label>密钥（Base32）</Label>
                 <Input readOnly value={secret} onFocus={(e) => e.currentTarget.select()} className="font-mono" />
@@ -656,6 +662,49 @@ function AuthenticatorDialog({
 function confirm2(msg: string): boolean {
   if (typeof window === "undefined") return false;
   return window.confirm(msg);
+}
+
+// QrCodeSvg 用零依赖的本地生成器把 otpauth 链接画成二维码。密钥不出本机，不请求任何
+// 第三方二维码服务。以 <rect> 合并整行连续模块，保持 SVG 轻量。
+function QrCodeSvg({ value, size = 176 }: { value: string; size?: number }) {
+  const matrix = useMemo(() => {
+    try {
+      return QrCode.encodeText(value, "M").toMatrix();
+    } catch {
+      return null;
+    }
+  }, [value]);
+  if (!matrix) return null;
+  const n = matrix.length;
+  const quiet = 2;
+  const dim = n + quiet * 2;
+  const rects: string[] = [];
+  for (let y = 0; y < n; y++) {
+    let x = 0;
+    while (x < n) {
+      if (matrix[y][x]) {
+        let run = 1;
+        while (x + run < n && matrix[y][x + run]) run++;
+        rects.push(`<rect x="${x + quiet}" y="${y + quiet}" width="${run}" height="1"/>`);
+        x += run;
+      } else {
+        x++;
+      }
+    }
+  }
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${dim} ${dim}`}
+      shapeRendering="crispEdges"
+      role="img"
+      aria-label="otpauth 二维码"
+    >
+      <rect width={dim} height={dim} fill="#fff" />
+      <g fill="#000" dangerouslySetInnerHTML={{ __html: rects.join("") }} />
+    </svg>
+  );
 }
 
 function UserDialog({
