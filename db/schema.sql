@@ -1560,6 +1560,23 @@ CREATE TABLE IF NOT EXISTS rbac_users (
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 0;  -- 存量库补列（幂等）
+-- TOTP(Google Authenticator) 双因素/替代凭据：totp_secret 为 base32 共享密钥（加密存储，
+-- API 投影同 password_hash 一样绝不序列化）；confirmed_at 非空表示用户已扫码并校验成功、
+-- 可用它登录。last_used_step 记录上次成功校验的 30s 时间步，用于防重放（同一码不能用两次）。
+ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS totp_secret   TEXT NOT NULL DEFAULT '';
+ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS totp_enabled  BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS totp_confirmed_at TIMESTAMPTZ;
+ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS totp_last_step    BIGINT NOT NULL DEFAULT 0;
+
+-- 一次性应急恢复码：忘带/丢失认证器时登录。只存 bcrypt 哈希，用过即标记 used_at。
+CREATE TABLE IF NOT EXISTS rbac_user_recovery_codes (
+    id         BIGSERIAL PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES rbac_users(id) ON DELETE CASCADE,
+    code_hash  TEXT NOT NULL,
+    used_at    TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_rbac_recovery_user ON rbac_user_recovery_codes(user_id) WHERE used_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS rbac_roles (
     id          TEXT PRIMARY KEY,

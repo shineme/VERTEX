@@ -335,9 +335,14 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
+	// 登录凭据（B 方案）：启用 Google Authenticator 的账号，密码或 6 位动态码二选一即可；
+	// 另支持一次性应急恢复码。remember 决定 token 有效期（保持登录 1/7/30 天）。
 	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username     string `json:"username"`
+		Password     string `json:"password"`
+		TOTPCode     string `json:"totp_code"`
+		RecoveryCode string `json:"recovery_code"`
+		Remember     string `json:"remember"` // "1" | "7" | "30"（天）；空=默认 7 天
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, "请求格式错误")
@@ -352,16 +357,71 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, err := pg.GetRBACUserByUsername(normalizeLoginName(req.Username))
-	if err != nil || user == nil || !user.Enabled || bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)) != nil {
-		pg.RecordAudit(req.Username, "auth", "login_failed", "fail", clientIP(r), "用户名或密码错误", nil)
-		writeErr(w, 401, "用户名或密码错误")
+	if err != nil || user == nil || !user.Enabled {
+		pg.RecordAudit(req.Username, "auth", "login_failed", "fail", clientIP(r), "用户名或凭据错误", nil)
+		writeErr(w, 401, "用户名、密码或动态码错误")
 		return
 	}
-	tok, err := signRBACJWT(s.jwtKey, user)
+	method := s.verifyLoginCredential(pg, user, req.Password, req.TOTPCode, req.RecoveryCode)
+	if method == "" {
+		pg.RecordAudit(user.Username, "auth", "login_failed", "fail", clientIP(r), "用户名、密码或动态码错误", nil)
+		writeErr(w, 401, "用户名、密码或动态码错误")
+		return
+	}
+	tok, err := signRBACJWTTTL(s.jwtKey, user, rememberTTL(req.Remember))
 	if err != nil {
 		writeErr(w, 500, "token 生成失败")
 		return
 	}
-	pg.RecordAudit(user.Username, "auth", "login", "success", clientIP(r), "登录成功", nil)
+	pg.RecordAudit(user.Username, "auth", "login", "success", clientIP(r), "登录成功("+method+")", map[string]any{"method": method})
 	writeJSON(w, 200, map[string]any{"token": tok})
+}
+
+// verifyLoginCredential 按 B 方案校验登录凭据，返回命中的方式("password"/"totp"/"recovery")，
+// 全部失败返回空串。密码始终可用；动态码/恢复码仅在账号启用了 TOTP 时才接受。
+func (s *Server) verifyLoginCredential(pg *db.DB, user *db.RBACUser, password, totpCode, recoveryCode string) string {
+	if password != "" && bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) == nil {
+		return "password"
+	}
+	if !user.TOTPEnabled {
+		return ""
+	}
+	if code := strings.TrimSpace(totpCode); code != "" {
+		encSecret, enabled, _, err := pg.GetUserTOTP(user.ID)
+		if err == nil && enabled && encSecret != "" {
+			if secret, derr := decryptSecret(s.totpCipherKey(), encSecret); derr == nil {
+				if ok, step := db.TOTPVerify(secret, code, time.Now(), 1); ok {
+					// 防重放：同一时间步的码只接受一次。
+					if claimed, cerr := pg.ClaimTOTPStep(user.ID, step); cerr == nil && claimed {
+						return "totp"
+					}
+				}
+			}
+		}
+	}
+	if rc := normalizeRecoveryCode(recoveryCode); rc != "" {
+		rows, err := pg.ListUnusedRecoveryCodes(user.ID)
+		if err == nil {
+			for _, row := range rows {
+				if bcrypt.CompareHashAndPassword([]byte(row.Hash), []byte(rc)) == nil {
+					if used, merr := pg.MarkRecoveryCodeUsed(row.ID); merr == nil && used {
+						return "recovery"
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// rememberTTL 把登录页选择的"保持登录"天数映射成 token 有效期。只接受 1/7/30，其它一律 7 天。
+func rememberTTL(remember string) time.Duration {
+	switch strings.TrimSpace(remember) {
+	case "1":
+		return 24 * time.Hour
+	case "30":
+		return 30 * 24 * time.Hour
+	default:
+		return jwtTTL // 7 天
+	}
 }

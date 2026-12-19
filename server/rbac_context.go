@@ -25,9 +25,17 @@ func CurrentAccess(r *http.Request) *db.RBACAccess {
 }
 
 func signRBACJWT(key []byte, u *db.RBACUser) (string, error) {
+	return signRBACJWTTTL(key, u, jwtTTL)
+}
+
+// signRBACJWTTTL 与 signRBACJWT 相同，但允许指定有效期（支持登录页的"保持登录 1/7/30 天"）。
+func signRBACJWTTTL(key []byte, u *db.RBACUser, ttl time.Duration) (string, error) {
+	if ttl <= 0 {
+		ttl = jwtTTL
+	}
 	now := time.Now()
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, rbacClaims{Username: u.Username, Version: u.TokenVersion, RegisteredClaims: jwt.RegisteredClaims{
-		Subject: u.ID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(jwtTTL)),
+		Subject: u.ID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 	}}).SignedString(key)
 }
 

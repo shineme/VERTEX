@@ -389,7 +389,13 @@ export const api = {
 
   // ---- auth ----
   authStatus: () => get<{ initialized: boolean }>("/auth/status"),
-  login: (username: string, password: string) => post<{ token: string }>("/auth/login", { username, password }),
+  login: (body: {
+    username: string;
+    password?: string;
+    totp_code?: string;
+    recovery_code?: string;
+    remember?: string;
+  }) => post<{ token: string }>("/auth/login", body),
   initPassword: (password: string) => post<{ token: string }>("/auth/init", { password }),
   changePassword: (oldPassword: string, newPassword: string) =>
     post<{ ok: boolean; token?: string }>("/auth/change-password", {
@@ -1486,6 +1492,12 @@ export const api = {
   rbacUpdateUser: (id: string, body: Partial<RBACUser> & { password?: string }) =>
     put<{ ok: boolean }>(`/rbac/users/${id}`, body),
   rbacDeleteUser: (id: string) => del<{ ok: boolean }>(`/rbac/users/${id}`),
+  // Google Authenticator (TOTP) per-user management.
+  rbacTotpSetup: (id: string) =>
+    post<{ secret: string; otpauth_uri: string; issuer: string; account: string }>(`/rbac/users/${id}/totp/setup`, {}),
+  rbacTotpConfirm: (id: string, code: string) =>
+    post<{ ok: boolean; recovery_codes: string[] }>(`/rbac/users/${id}/totp/confirm`, { code }),
+  rbacTotpDisable: (id: string) => post<{ ok: boolean }>(`/rbac/users/${id}/totp/disable`, {}),
   rbacCreateRole: (body: Partial<RBACRole> & { permissions: string[] }) =>
     post<{ role: RBACRole }>("/rbac/roles", body),
   rbacUpdateRole: (id: string, body: Partial<RBACRole> & { permissions: string[] }) =>
